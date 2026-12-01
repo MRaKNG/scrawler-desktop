@@ -1,14 +1,17 @@
 """Native Windows window for Scrawler Open."""
 
+import argparse
 import queue
 import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from compute import BACKENDS, PREFERENCE, backend_arguments
 from desktop_config import (PAPER_CUSTOM, PAPER_FORMATS, PAPER_PLOTTER, checked_name, checked_paper_size,
                             load_settings, write_json)
 from engine import Cancelled, Engine, Job, MODES, PRESET_DIR, RUNTIME, Result, save
+from launcher import installed_backends, preferred_backend
 from markdown_input import read_markdown
 from page_layout import DEFAULT_LETTER_WIDTH, DEFAULT_WRAP, PAGE_PEN, ROW_COUNT
 from plotter import KOBRA_PROFILE
@@ -36,8 +39,12 @@ MODEL_HINTS = {
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, *, backend="auto", gpu_index=None, startup_notice=""):
         self.root = root
+        self.backend = backend
+        self.gpu_index = gpu_index
+        self.startup_notice = startup_notice
+        self.next_backend = tk.StringVar(value=preferred_backend())
         self.events = queue.Queue()
         self.jobs = queue.Queue()
         self.cancel_event = threading.Event()
@@ -53,8 +60,8 @@ class App:
         self.preset = None
         self.digit_project = None
         self.model = tk.StringVar(value=next(name for name, mode in MODES.items() if mode == "pages"))
-        self.adapter = tk.StringVar(value="Проверка Radeon…")
-        self.status = tk.StringVar(value="Инициализация PyTorch ROCm…")
+        self.adapter = tk.StringVar(value="Проверка устройства…")
+        self.status = tk.StringVar(value="Инициализация PyTorch…")
         self.hint = tk.StringVar()
         self.reference_name = tk.StringVar(value="Демонстрационный образец Scrawler")
         self.ref_text = tk.StringVar()
@@ -115,7 +122,19 @@ class App:
         self.paper_button = ttk.Button(head, command=self.paper_dialog)
         self.paper_button.pack(side="left", padx=(18, 0))
         self.paper_label()
-        ttk.Label(head, textvariable=self.adapter, style="Hardware.TLabel").pack(side="right", pady=(12, 0))
+        hardware = ttk.Frame(head)
+        hardware.pack(side="right")
+        device_menu = ttk.Menubutton(hardware, text="Устройство")
+        menu = tk.Menu(device_menu, tearoff=False)
+        device_menu.configure(menu=menu)
+        available = installed_backends()
+        for backend, label in BACKENDS.items():
+            menu.add_radiobutton(label=label, variable=self.next_backend, value=backend,
+                                 state="normal" if backend in ("auto", "cpu") or backend in available else "disabled",
+                                 command=self.save_backend)
+        device_menu.pack(side="right", padx=(8, 0))
+        ttk.Label(hardware, textvariable=self.adapter, style="Hardware.TLabel", wraplength=225,
+                  justify="right").pack(side="right")
         ttk.Separator(window).pack(fill="x")
 
         foot = ttk.Frame(window)
@@ -493,9 +512,19 @@ class App:
 
         open_gallery(self.root, catalog.presets, self.preset, select)
 
+    def save_backend(self):
+        backend = self.next_backend.get()
+        try:
+            write_json(PREFERENCE, backend)
+        except OSError as exc:
+            self.next_backend.set(preferred_backend())
+            messagebox.showerror("Устройство", str(exc), parent=self.root)
+            return
+        messagebox.showinfo("Устройство", f"При следующем запуске: {BACKENDS[backend]}.", parent=self.root)
+
     def worker(self):
         try:
-            self.engine = Engine()
+            self.engine = Engine(backend=self.backend, gpu_index=self.gpu_index)
             self.events.put(("ready", self.engine.adapter))
         except (Exception, SystemExit) as exc:
             self.events.put(("startup_error", str(exc)))
@@ -572,10 +601,10 @@ class App:
             self.busy = False
         if event == "ready":
             self.adapter.set(data)
-            self.status.set("Можно генерировать")
+            self.status.set(self.startup_notice or "Можно генерировать")
         elif event == "startup_error":
-            self.adapter.set("GPU недоступен")
-            self.status.set("Ошибка запуска ROCm")
+            self.adapter.set("Устройство недоступно")
+            self.status.set("Ошибка запуска PyTorch")
             messagebox.showerror("Scrawler Desktop", data, parent=self.root)
         elif event == "result":
             self.result = data
@@ -679,6 +708,10 @@ class App:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    backend_arguments(parser)
+    parser.add_argument("--startup-notice", default="", help=argparse.SUPPRESS)
+    args = parser.parse_args()
     root = tk.Tk()
-    app = App(root)
+    app = App(root, backend=args.backend or "auto", gpu_index=args.gpu_index, startup_notice=args.startup_notice)
     root.mainloop()

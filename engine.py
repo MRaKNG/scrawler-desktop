@@ -15,6 +15,7 @@ from time import perf_counter
 from types import SimpleNamespace
 from math import floor
 
+from compute import RUNTIME, select_device
 from image_graph import trace_graph
 from markdown_input import image_path
 
@@ -28,7 +29,6 @@ from page_layout import DPI, FIRST_BASELINE, MARGIN, ROW_PITCH
 
 
 REVISION = "ed97ff135c8aee81236265cba5a3ec783ee60fab"
-RUNTIME = Path(__file__).resolve().parent / ".local" / "scrawler-desktop"
 SOURCE = RUNTIME / f"Scrawler-open-{REVISION}"
 PRESET_DIR = RUNTIME / CATALOG_FOLDER
 MODES = {"Site · русский": "site", "Bilingual · русский и английский": "bilingual", "Pages · страницы и LaTeX": "pages"}
@@ -167,37 +167,15 @@ def read_project_digits(path):
 
 
 class Engine:
-    def __init__(self, *, benchmark_cpu=False):
+    def __init__(self, *, backend="auto", gpu_index=None):
         if not (SOURCE / "scrawler/common.py").is_file():
             raise RuntimeError("Файлы Scrawler не установлены. Запустите setup.py.")
         import numpy as np
         import torch
 
         self.np, self.torch = np, torch
-        self.device = "cpu"
-        self.device_index = None
-        if benchmark_cpu:
-            torch.set_num_threads(min(os.cpu_count() or 1, 8))
-            self.adapter = f"CPU, {torch.get_num_threads()} потоков"
-        else:
-            if not torch.version.hip or not torch.cuda.is_available():
-                raise RuntimeError("PyTorch ROCm не видит видеокарту AMD. Проверьте установку и драйвер Adrenalin.")
-            index = next((i for i in range(torch.cuda.device_count())
-                          if "7800 XT" in torch.cuda.get_device_name(i).upper()), None)
-            if index is None:
-                raise RuntimeError("В PyTorch ROCm не обнаружена Radeon RX 7800 XT.")
-            torch.cuda.set_device(index)
-            probe = torch.eye(8, device="cuda")
-            if (probe @ probe).sum().item() != 8:
-                raise RuntimeError("Проверка вычислений на Radeon завершилась ошибкой.")
-            self.device = "cuda"
-            self.device_index = index
-            # Avoid MIOpen convolution search stalls on Windows ROCm. ATen still runs on Radeon.
-            torch.backends.cudnn.enabled = False
-            torch.backends.cuda.enable_flash_sdp(False)
-            torch.backends.cuda.enable_mem_efficient_sdp(False)
-            release = torch.__version__.partition("+rocm")[2]
-            self.adapter = f"{torch.cuda.get_device_name(index)} · ROCm {release or torch.version.hip}"
+        self.device, self.adapter = select_device(torch, backend, gpu_index)
+        device = torch.device(self.device)
 
         os.environ["SCRAWLER_DEVICE"] = self.device
         sys.path.insert(0, str(SOURCE))
@@ -205,6 +183,13 @@ class Engine:
 
         if common.DEVICE != self.device:
             raise RuntimeError("Scrawler уже загружен для другого устройства. Перезапустите процесс.")
+
+        if device.type == "cuda":
+            # Upstream configures mixed precision and TF32 only for unindexed "cuda".
+            with torch.cuda.device(device):
+                common.AMP = torch.cuda.is_bf16_supported(including_emulation=False)
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
 
         self.models = {}
         self.reference_cache = {}
@@ -218,7 +203,7 @@ class Engine:
             self.check_cancel()
 
         model.net.register_forward_pre_hook(before_step)
-        if next(model.net.parameters()).device.type != self.device:
+        if next(model.net.parameters()).device != self.torch.device(self.device):
             raise RuntimeError("Модель размещена на другом устройстве.")
         return model
 
@@ -268,8 +253,6 @@ class Engine:
             if not 0 <= job.seed < 2**32:
                 raise ValueError("Seed должен быть целым числом от 0 до 4 294 967 295.")
             check_cancel()
-            if self.device_index is not None:
-                self.torch.cuda.set_device(self.device_index)
             progress("Подготовка модели и образца…", 0, 0)
             ref = self.reference(job)
             with self.torch.no_grad():

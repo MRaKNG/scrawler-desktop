@@ -2,7 +2,7 @@
 
 Scrawler Desktop генерирует рукописные строки и страницы на Windows, экспортирует их в SVG, PNG и PDF и сохраняет G-code для плоттеров с управлением пером по оси Z. В приложении есть профиль Anycubic Kobra X и импорт профилей из JSON. Экспорт HandWrite поддерживается как источник траекторий и цифр.
 
-После установки дважды щёлкните `Scrawler Desktop.vbs` в корне репозитория. Название GPU и версия ROCm отображаются в правом верхнем углу. Выберите модель, введите текст и нажмите **Сгенерировать** или `Ctrl+Enter`.
+После установки дважды щёлкните `Scrawler Desktop.vbs` в корне репозитория. В правом верхнем углу показано активное устройство. Чтобы сменить режим, откройте **Устройство** и выберите вариант для следующего запуска. Выберите модель, введите текст и нажмите **Сгенерировать** или `Ctrl+Enter`.
 
 Редактор открывается пустым. Вставьте текст из буфера через `Ctrl+V`, кнопку **Вставить текст** или меню по правой кнопке мыши. Вставка сохраняет абзацы и заменяет выделенный текст. Для целой страницы выберите **Pages**. При генерации приложение обрабатывает неразрывные пробелы и распространённые типографские знаки из Word и браузера. Текст в редакторе сохраняет исходные знаки.
 
@@ -83,21 +83,33 @@ Scrawler генерирует подписи по выбранному поче�
 
 ### Локальный запуск
 
-Установщик рассчитан на Windows 11 и Radeon RX 7800 XT (`gfx1101`). Подготовьте AMD Software: Adrenalin Edition 26.11.2 с ROCm 10.2, Python 3.14 x64 с Tcl/Tk, `uv`, `curl.exe` и Node.js с npm. Запустите установщик из корня репозитория.
+Установщик рассчитан на Windows 11 x64. Нужны Python 3.14 x64 с Tcl/Tk, `uv`, `curl.exe` и Node.js с npm. Для установки с нуля выполните из корня репозитория:
 
 ```powershell
 python setup.py
 ```
 
-Для установки только каталога почерков выполните `python setup.py --catalog-only`.
+Эта команда устанавливает PyTorch для CPU. Для ускорения установите подходящую сборку и драйвер видеокарты.
 
-Установщик сохраняет исходники, веса и окружение в `.local/scrawler-desktop`. Генерация и экспорт работают локально. Модели и вычисленные признаки текущего образца остаются в памяти на время работы окна. Нейросетевые слои выполняются в PyTorch на Radeon, а подготовка данных, вёрстка и экспорт выполняются на CPU.
+| Устройство | Команда установки |
+| --- | --- |
+| CPU | `python setup.py --backend cpu` |
+| NVIDIA с CUDA | `python setup.py --backend cuda` |
+| AMD с ROCm | `python setup.py --backend rocm` |
+| Intel с XPU | `python setup.py --backend xpu` |
+
+Для NVIDIA используется сборка CUDA 12.6. Если для вашей карты нужна сборка CUDA 13.0 и драйвер её поддерживает, добавьте `--cuda-runtime cu130`. Для AMD команда без дополнительных параметров скачивает ядра для всех архитектур, доступных в выбранной сборке ROCm. Чтобы сэкономить место, укажите нужную архитектуру, например `python setup.py --backend rocm --amd-target gfx1101` для RX 7800 XT. Существующая установка ROCm продолжает работать. Совместимость GPU зависит от модели карты, версии драйвера и сборки PyTorch. [Драйверы и версии CUDA](https://docs.nvidia.com/deploy/cuda-compatibility/latest/minor-version-compatibility.html) · [Установка и совместимость ROCm](https://rocm.docs.amd.com/projects/ai-ecosystem/en/latest/frameworks/pytorch/install.html?rocm-ver=10.2.0) · [Совместимость Intel XPU](https://docs.pytorch.org/docs/stable/notes/get_start_xpu.html)
+
+В режиме **Автоматически** ярлык проверяет установленные GPU-сборки в порядке CUDA, ROCm, XPU и переходит на CPU, если ни одна карта не прошла проверку. В меню **Устройство** можно принудительно выбрать CPU или установленную GPU-сборку. Если сохранённая GPU-сборка недоступна при запуске, приложение переходит на CPU и сообщает об этом в строке состояния. При нескольких адаптерах одной сборки можно задать индекс с нуля через `python launcher.py --backend rocm --gpu-index 1`.
+
+У каждой сборки отдельное окружение в `.local/scrawler-desktop`. Все сборки используют общие исходники, веса и каталог почерков. Модели Site, Bilingual и Pages используют выбранное устройство, а подготовка данных, вёрстка и экспорт выполняются на CPU. Для установки только каталога почерков выполните `python setup.py --catalog-only`.
 
 ```powershell
-.\.local\scrawler-desktop\rocm\Scripts\python.exe -m unittest discover -v
-.\.local\scrawler-desktop\rocm\Scripts\python.exe verify.py --out .local/scrawler-desktop/demo
-.\.local\scrawler-desktop\rocm\Scripts\python.exe verify.py --cpu
-.\.local\scrawler-desktop\rocm\Scripts\python.exe verify.py --mode graph --out .local/scrawler-desktop/demo/graph-review
+python -m unittest discover -v
+python launcher.py --check
+python launcher.py --check --backend rocm
+.\.local\scrawler-desktop\cpu\Scripts\python.exe verify.py --backend cpu
+.\.local\scrawler-desktop\rocm\Scripts\python.exe verify.py --backend rocm --mode graph --out .local/scrawler-desktop/demo/graph-review
 ```
 
 ## Что можно улучшать в модели

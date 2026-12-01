@@ -5,6 +5,7 @@ import json
 from math import dist, isclose
 from pathlib import Path
 
+from compute import backend_arguments
 from engine import Engine, Job, save
 from plotter import DEFAULTS, Ink, document_gcode, paper_checked, prepare_plot, svg_centerlines
 from step_graph import page_inputs
@@ -77,12 +78,15 @@ def check_graph(engine, output, digit_project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cpu", action="store_true", help="Run a separate baseline for Site only")
+    backend_arguments(parser)
+    parser.add_argument("--cpu", action="store_true", help="Alias for --backend cpu (defaults to the Site test)")
     parser.add_argument("--mode", choices=["site", "bilingual", "pages", "graph"])
     parser.add_argument("--out", type=Path, help="Optional folder for sample SVG, PNG and PDF")
     parser.add_argument("--digit-project", type=Path, help="Use selected handwritten digits from a HandWrite export in the graph")
     args = parser.parse_args()
-    engine = Engine(benchmark_cpu=args.cpu)
+    if args.cpu and args.backend not in (None, "cpu"):
+        parser.error("--cpu cannot be combined with a different --backend")
+    engine = Engine(backend="cpu" if args.cpu else args.backend or "auto", gpu_index=args.gpu_index)
     print(engine.adapter, flush=True)
     if args.mode == "graph":
         check_graph(engine, args.out, args.digit_project)
