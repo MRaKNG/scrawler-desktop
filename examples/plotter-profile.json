@@ -1,0 +1,18 @@
+{
+  "name": "Пример плоттера 220 × 180",
+  "mode": "generic",
+  "areaWidth": 220,
+  "areaHeight": 180,
+  "maxZ": 25,
+  "penDown": 1,
+  "pencilDown": 1,
+  "penUp": 5,
+  "homeZ": 15,
+  "drawFeed": 500,
+  "travelFeed": 1500,
+  "zFeed": 300,
+  "tipX": 0,
+  "tipY": 0,
+  "pencilX": 0,
+  "pencilY": 0
+}

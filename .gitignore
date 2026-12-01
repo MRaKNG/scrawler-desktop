@@ -1,0 +1,15 @@
+/.local/
+/.venv/
+/output/
+/outputs/
+/demo/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.pt
+*.pth
+*.safetensors
+*.gcode
+plotter-settings.json
+.env
+.env.*
